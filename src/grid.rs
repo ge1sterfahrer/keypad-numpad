@@ -27,12 +27,14 @@ impl Button {
         }
     }
 
-    /// The button whose joint the game highlights. The model's bones 4 to 15 are 0, 1 to 9, `*` and `#`.
-    pub fn from_bone(bone: u32) -> Option<Button> {
-        match bone {
-            14 => Some(Button(9)),
-            15 => Some(Button::HASH),
-            _ => Button::digit(u8::try_from(bone.checked_sub(4)?).ok()?),
+    /// The button whose joint the game highlights. A model's joints run 0, 1 to 9, `*`, `#` from `zero`,
+    /// the joint of its "0", which differs between models.
+    pub fn from_joint(joint: u32, zero: u32) -> Option<Button> {
+        match joint.checked_sub(zero)? {
+            d @ 0..=9 => Button::digit(d as u8),
+            10 => Some(Button(9)),
+            11 => Some(Button::HASH),
+            _ => None,
         }
     }
 
@@ -75,13 +77,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bones_and_digits_lead_to_the_labelled_button() {
-        let label = |bone| Button::from_bone(bone).map(|b| b.to_string());
-        for (bone, expected) in [(4, "0"), (5, "1"), (13, "9"), (14, "*"), (15, "#")] {
-            assert_eq!(label(bone).as_deref(), Some(expected), "bone {bone}");
-        }
-        for bone in [0, 3, 16, u32::MAX] {
-            assert_eq!(label(bone), None, "bone {bone}");
+    fn joints_and_digits_lead_to_the_labelled_button() {
+        let labels = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "#"];
+        // A door's "0" is joint 4, a safe's is joint 8.
+        for zero in [4, 8] {
+            let label = |joint| Button::from_joint(joint, zero).map(|b| b.to_string());
+            for (joint, expected) in (zero..).zip(labels) {
+                assert_eq!(label(joint).as_deref(), Some(expected), "joint {joint}");
+            }
+            for joint in [0, zero - 1, zero + 12, u32::MAX] {
+                assert_eq!(label(joint), None, "joint {joint}, zero {zero}");
+            }
         }
 
         for d in 0..=9 {

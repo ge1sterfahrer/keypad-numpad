@@ -15,23 +15,27 @@ Keypads on safes and locked doors in GTA VI only take arrow keys and Enter. The 
   that takes more than a frame to react to simulated input, leave a gap of a frame or two.
 
 ## Non-goals
-- Reading, showing or filling in the correct code. Writing game memory. Other keypad models. Other game builds.
+- Reading, showing or filling in the correct code. Writing game memory. Keypads with another layout. Other game builds.
 
 ## Approaches
 1. **Simulate cursor moves and presses (picked).** Only uses calls the game makes anyway. Slower than a direct write.
 2. Write digits into the keypad's script object. Instant, but the fields aren't decoded and a mistake corrupts state.
 3. Call the script's press handler directly. No cursor travel, but it needs a delegate call nobody has tested.
 
-## Facts from the two KeypadProbe recordings (build 1794606036)
+## Facts from the KeypadProbe recordings (build 1794606036)
 Script `08D17348`. The pcs are the current script frame's unless said otherwise.
 
 | Signal | Native | How to recognise it |
 |---|---|---|
 | keypad open, once per frame | `0x89ED4E3CEB6ADDBD` | frame 0 is `08D17348:0x631B13` |
-| highlighted button | `VI_SNAP_OBJECT_JOINT_TO_RATIO` `0xE0D1FF3D2AB4AA5C` | frame 0 is `08D17348:0x631AA1` (opening) or `08D17348:0xD6C98` (move), low half of arg 3 is `0x3F800000`; low half of arg 2 is the bone |
+| highlighted button | `VI_SNAP_OBJECT_JOINT_TO_RATIO` `0xE0D1FF3D2AB4AA5C` | frame 0 is `08D17348:0x631AA1` (opening) or `08D17348:0xD6C98` (move), low half of arg 3 is `0x3F800000`; low half of arg 2 is the joint |
 | button pressed | `VI_CREATE_SOUND_HANDLE` `0xEA8BDD2E7DA931BA` | low half of arg 1 is `0x45021B6F` and frame 1 is `08D17348:0xD66B4` |
 
-- Bone: `0` = 4, `1`-`9` = 5-13, `*` = 14, `#` = 15. 14 is inferred; the rest were seen.
+- Joints are numbered in the order `0`, `1`-`9`, `*`, `#`, but the first one depends on the model: a door keypad uses
+  4-15, a safe keypad 8-19. Seen in one recorded opening each, at the same call sites; all twelve safe buttons were seen,
+  on the door all but `*` (14, inferred).
+- Both highlight `1` on opening, so the joint of `0` is the opening joint minus 1, kept until the next opening. A move
+  before any opening is ignored.
 - Grid: `123 / 456 / 789 / *0#`. Moving right off the edge seems to wrap (inferred from recording 1); up and down off the
   edge was never seen. Routes therefore stay inside the grid.
 - A move shows within 1-30 ms. The press sound comes 165-225 ms after Enter. The quickest accepted repeat was 774 ms after
