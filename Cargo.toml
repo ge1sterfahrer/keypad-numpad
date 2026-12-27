@@ -1,0 +1,15 @@
+[package]
+name = "keypad-numpad"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+# Watchers run inside the game's threads and catch their own panics, so panics have to unwind.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
