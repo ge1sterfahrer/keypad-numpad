@@ -7,7 +7,7 @@ Keypads on safes and locked doors in GTA VI only take arrow keys and Enter. The 
 
 ## Goals
 - Digit keys (top row and numpad with Num Lock on) enter that digit on an open keypad.
-- Backspace presses `#`, which resets the entry. Digits still waiting are dropped first (call).
+- Backspace presses `#`, which resets the entry. `*` does the same on a door, but on a safe only deletes the last digit. Digits still waiting are dropped first (call).
 - Arrow keys, Enter and the pad keep working. Using one while digits are waiting drops the waiting digits (call).
 - 4-, 5- and 6-digit keypads need no special handling: the game counts the digits.
 - No wrong button is pressed as far as the plugin can tell: every move is confirmed by the game, any surprise clears the

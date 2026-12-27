@@ -11,7 +11,7 @@ You still have to know the code. The mod doesn't look for it, show it or change 
 - GTA VI build **1794606036**. On any other build the mod says so and does nothing.
 - [ViceHook](https://github.com/0x000NULL/vicehook) 0.10.0 or newer, already working with your launcher. Its [install guide](https://github.com/0x000NULL/vicehook#install) has the steps.
 
-It was tested with ViceHook 0.36.0 on a 4-digit keypad. Longer codes should work the same way, as the game counts the digits, but nobody has tried one yet.
+It was tested with ViceHook 0.36.0 on a door and a safe, both with 4 digits. Longer codes should work the same way, as the game counts the digits, but nobody has tried one yet.
 
 ## Install
 
@@ -32,7 +32,7 @@ Open a keypad and type the code.
 | Key | With a keypad open |
 |---|---|
 | `0` to `9`, top row or numpad with Num Lock on | Enters the digit |
-| Backspace | Drops the digits still waiting and presses `#`, which resets the entry |
+| Backspace | Drops the digits still waiting and presses `#`, which resets the entry. On a safe, `*` only deletes the last digit; the mod has no key for it |
 | Arrow keys, Enter, pad | Work as always, and drop the digits still waiting |
 | F8 | Starts or stops the [self-test](#self-test) |
 
@@ -48,7 +48,7 @@ If something unexpected happens, such as a move the mod didn't make, it drops th
 | `game build ... isn't supported` | The mod only works with the build above. |
 | `needs ViceHook 0.10.0 or newer` | Update ViceHook. |
 | The numpad does nothing, the top row works | Turn Num Lock on. |
-| Nothing happens after a `reload` with the keypad open | Move the cursor once, or close the keypad and open it again. |
+| Nothing happens after a `reload` with the keypad open | Close the keypad and open it again. |
 | `the keypad doesn't react` | Run the [self-test](#self-test). |
 
 ## Self-test
@@ -85,9 +85,9 @@ Each trial gives a line in `KeypadNumpad.log`. The number in front is millisecon
 
 ## Limits
 
-- After a reload with a keypad open, digits do nothing until you move the cursor once.
+- After a reload with a keypad open, digits do nothing until you close it and open it again.
 - Don't move the cursor while digits are being entered. The arrow keys, Enter, the d-pad, A and B are kept from the game while the mod sends a press, but the analog stick isn't. If it moves the cursor in that moment, the button next to the right one can be pressed. The same can happen with any of them if the keypad takes more than one frame to react to simulated input.
-- Only the keypad model of the script `08D17348` is known.
+- Only keypads of the script `08D17348` with the usual layout (`123`, `456`, `789`, `*0#`) that open with the cursor on `1` work.
 
 ## Build
 
