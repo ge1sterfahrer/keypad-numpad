@@ -22,6 +22,8 @@ const VK_F8: u32 = 0x77;
 const VK_GAMEPAD_A: u32 = 0xC3;
 const VK_GAMEPAD_UP: u32 = 0xCB;
 const VK_GAMEPAD_RIGHT: u32 = 0xCE;
+/// The pad's d-pad, A and B.
+const VH_BLOCK_PAD_NAV: u32 = 2;
 
 static MODULE: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 /// Whether digits go to a keypad at the moment.
@@ -162,7 +164,17 @@ fn frame(driver: &mut Driver) {
         }
     }
     if let Some(pulse) = pulse {
-        send(pulse);
+        if pulse.press {
+            for vk in (VK_LEFT..=VK_DOWN).chain([VK_RETURN]) {
+                // SAFETY: may be called from any thread.
+                unsafe { ffi::blockGameKey(vk as i32) };
+            }
+            // SAFETY: as above.
+            unsafe { ffi::blockGameInput(VH_BLOCK_PAD_NAV) };
+        }
+        if !send(pulse) {
+            driver.refused();
+        }
     }
 
     for note in driver.take_notes() {
@@ -177,14 +189,16 @@ fn frame(driver: &mut Driver) {
     }
 }
 
-fn send(pulse: Pulse) {
+/// Returns whether the game took it.
+fn send(pulse: Pulse) -> bool {
     // SAFETY: on the script fiber, with the three arguments the native takes.
     unsafe {
         ffi::nativeInit(SET_CONTROL_VALUE_NEXT_FRAME);
         ffi::nativePush64(pulse.pad.into());
         ffi::nativePush64(pulse.control.into());
         ffi::nativePush64(pulse.value.to_bits().into());
-        ffi::nativeCall();
+        let result = ffi::nativeCall();
+        !result.is_null() && *result as u32 != 0
     }
 }
 

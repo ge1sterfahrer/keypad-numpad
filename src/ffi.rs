@@ -46,6 +46,7 @@ unsafe extern "C" {
     pub fn nativeCall() -> *mut u64;
     pub fn nativeExists(id: u64) -> i32;
     pub fn blockGameKey(vk: i32);
+    pub fn blockGameInput(what: u32);
     pub fn keyboardHandlerRegister(handler: KeyboardHandler);
     pub fn keyboardHandlerUnregister(handler: KeyboardHandler);
     pub fn showNotification(utf8: *const c_char);
@@ -88,6 +89,7 @@ mod stubs {
         0
     }
     pub unsafe fn blockGameKey(_: i32) {}
+    pub unsafe fn blockGameInput(_: u32) {}
     pub unsafe fn keyboardHandlerRegister(_: KeyboardHandler) {}
     pub unsafe fn keyboardHandlerUnregister(_: KeyboardHandler) {}
     pub unsafe fn showNotification(_: *const c_char) {}

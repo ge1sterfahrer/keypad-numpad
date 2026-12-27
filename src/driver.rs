@@ -32,10 +32,11 @@ const OPEN: Span = Span(5, 200);
 const MOVE_HOLD: Span = Span(0, 100);
 const MOVE_WAIT: Span = Span(5, 400);
 const PRESS_HOLD: Span = Span(2, 50);
-const PRESS_WAIT: Span = Span(5, 900);
+/// Enough frames for the press sound to come after a hitch that took up the time.
+const PRESS_WAIT: Span = Span(60, 900);
 const PRESS_GAP: Span = Span(0, 250);
 const TEST_HOLD: Span = Span(1, 100);
-const TEST_WAIT: Span = Span(5, 600);
+const TEST_WAIT: Span = Span(20, 600);
 /// How long the player's own input can still move the cursor.
 const MANUAL_WAIT: Span = Span(5, 400);
 
@@ -59,6 +60,8 @@ pub struct Pulse {
     pub pad: u32,
     pub control: u32,
     pub value: f32,
+    /// Presses the button under the cursor for the player, so no key of theirs may move it in the same frame.
+    pub press: bool,
 }
 
 pub struct Note {
@@ -138,7 +141,7 @@ pub struct Driver {
     now: Moment,
     last_tick: u64,
     open: bool,
-    open_until: Moment,
+    last_alive: Moment,
     cursor: Option<Button>,
     /// The waiting buttons and when they were typed.
     queue: VecDeque<(Button, u64)>,
@@ -149,6 +152,11 @@ pub struct Driver {
     /// No new action before this: input sent earlier, or the player's own, may still have an effect.
     quiet_until: Moment,
     next_press: Moment,
+    /// Until when an unexpected signal can be the effect of the player's last key.
+    manual_until: Moment,
+    next_trial: usize,
+    /// Whether the refusal of the current action's input has been noted.
+    refused: bool,
     signs: [Sign; 2],
     notes: Vec<Note>,
 }
@@ -159,7 +167,7 @@ impl Driver {
         match signal {
             Signal::Alive => {
                 self.open = true;
-                self.open_until = self.now.after(OPEN);
+                self.last_alive = self.now;
             }
             Signal::Cursor(button) => {
                 if self.cursor.replace(button) != Some(button) {
@@ -179,6 +187,7 @@ impl Driver {
             Typed::Manual => {
                 self.cancel("dropped the waiting digits: the player took over", false);
                 self.keep_quiet(MANUAL_WAIT);
+                self.manual_until = self.now.after(MANUAL_WAIT);
                 return;
             }
             _ if !self.ready() => return,
@@ -193,14 +202,17 @@ impl Driver {
         }
     }
 
+    /// Ignored without an open keypad, as the key may be meant for another mod.
     pub fn toggle_test(&mut self, now: u64) {
         self.now.ms = now;
         if let State::Test(_) = self.state {
             self.cancel("self-test stopped", true);
-        } else if self.open && !self.busy() && self.quiet_until.reached(self.now) {
-            self.start_trial(0);
-        } else {
-            self.note("the self-test needs an open keypad that isn't in use", true);
+        } else if self.open {
+            if self.busy() || !self.quiet_until.reached(self.now) {
+                self.note("the self-test needs a keypad that isn't in use", true);
+            } else {
+                self.start_trial();
+            }
         }
     }
 
@@ -210,8 +222,13 @@ impl Driver {
         let paused = now.saturating_sub(self.last_tick) >= PAUSE_MS;
         self.last_tick = now;
 
-        if self.open && (paused || self.open_until.reached(self.now)) {
+        if self.open && (paused || self.last_alive.after(OPEN).reached(self.now)) {
             self.open = false;
+            if let State::Test(trial) = self.state
+                && !paused
+            {
+                self.finish_trial(trial, true);
+            }
             self.cancel("stopped: the keypad closed or the game paused", false);
         }
         let pulse = if self.open { self.advance() } else { None };
@@ -222,6 +239,13 @@ impl Driver {
     /// Whether a keypad is open and its cursor known.
     pub fn ready(&self) -> bool {
         self.open && self.cursor.is_some()
+    }
+
+    /// The game didn't take the last pulse.
+    pub fn refused(&mut self) {
+        if !std::mem::replace(&mut self.refused, true) {
+            self.note("the game refused the simulated input", false);
+        }
     }
 
     pub fn take_notes(&mut self) -> Vec<Note> {
@@ -258,6 +282,7 @@ impl Driver {
             pad,
             control,
             value,
+            press: matches!(self.state, State::Press { .. }),
         })
     }
 
@@ -287,11 +312,12 @@ impl Driver {
         self.state = state;
         self.hold_until = self.now.after(hold);
         self.ends = self.now.after(wait);
+        self.refused = false;
     }
 
-    fn start_trial(&mut self, number: usize) {
+    fn start_trial(&mut self) {
         let trial = Trial {
-            number,
+            number: self.next_trial,
             before: self.cursor,
             moved: false,
             pressed: false,
@@ -319,14 +345,27 @@ impl Driver {
             }
             State::Press { .. } => self.cancel("the keypad didn't confirm a press", true),
             State::Test(trial) => {
-                self.note(trial.result(self.cursor), false);
-                if trial.number + 1 < TRIALS {
-                    self.start_trial(trial.number + 1);
-                } else {
-                    self.state = State::Idle;
-                    self.note("self-test finished, see KeypadNumpad.log", true);
+                // Without a fresh sign of life the keypad may be closing, which is this trial's result.
+                if self.now.frame <= self.last_alive.frame + 1 {
+                    self.finish_trial(trial, false);
                 }
             }
+        }
+    }
+
+    fn finish_trial(&mut self, trial: Trial, closed: bool) {
+        self.note(trial.result(self.cursor, closed), false);
+        self.next_trial = (trial.number + 1) % TRIALS;
+        if self.next_trial == 0 {
+            self.state = State::Idle;
+            self.note("self-test finished, see KeypadNumpad.log", true);
+        } else if closed {
+            self.cancel(
+                "self-test interrupted, open the keypad and press F8 to go on",
+                true,
+            );
+        } else {
+            self.start_trial();
         }
     }
 
@@ -355,7 +394,9 @@ impl Driver {
     }
 
     fn surprise(&mut self) {
-        self.cancel("dropped the waiting digits: unexpected cursor", false);
+        if self.manual_until.reached(self.now) {
+            self.cancel("dropped the waiting digits: unexpected cursor", false);
+        }
         self.keep_quiet(MANUAL_WAIT);
     }
 
@@ -369,6 +410,7 @@ impl Driver {
                 // Not which button: together the lines would give away the code.
                 self.note(format!("pressed {ms} ms after typing"), false);
             }
+            _ if !self.manual_until.reached(self.now) => {}
             _ => self.cancel("dropped the waiting digits: unexpected press", false),
         }
     }
@@ -411,7 +453,7 @@ impl Trial {
         )
     }
 
-    fn result(self, after: Option<Button>) -> String {
+    fn result(self, after: Option<Button>, closed: bool) -> String {
         let (pad, (control, name), value) = self.input();
         let label = |b: Option<Button>| b.map_or("?".into(), |b| b.to_string());
         let mut seen = Vec::new();
@@ -420,6 +462,9 @@ impl Trial {
         }
         if self.pressed {
             seen.push("pressed".into());
+        }
+        if closed {
+            seen.push("keypad closed".into());
         }
         if seen.is_empty() {
             seen.push("nothing".into());
@@ -514,8 +559,10 @@ mod tests {
         now: u64,
         /// Pulses on their way to the keypad, one place a frame.
         pipe: VecDeque<Option<Pulse>>,
-        /// The player's own move: frames until the keypad gets it.
+        /// The player's own move: frames until the keypad gets it. As in ViceHook, a key that was kept from the game
+        /// counts as pressed once it no longer is.
         arrow: Option<(u32, Axis, bool)>,
+        blocked: bool,
         sent: Vec<Pulse>,
         notes: Vec<Note>,
     }
@@ -555,6 +602,7 @@ mod tests {
                 now: 0,
                 pipe: vec![None; delay - 1].into(),
                 arrow: None,
+                blocked: false,
                 sent: Vec::new(),
                 notes: Vec::new(),
             }
@@ -565,6 +613,7 @@ mod tests {
             let input = self.pipe.pop_front().flatten();
             if self.open {
                 match &mut self.arrow {
+                    Some((0, ..)) if self.blocked => {}
                     Some((0, axis, forward)) => {
                         self.inbox.extend(self.keypad.shift(*axis, *forward));
                         self.arrow = None;
@@ -581,6 +630,7 @@ mod tests {
                 }
             }
             let pulse = self.driver.tick(self.now);
+            self.blocked = pulse.is_some_and(|p| p.press);
             self.sent.extend(pulse);
             self.pipe.push_back(pulse);
             self.notes.extend(self.driver.take_notes());
@@ -598,6 +648,15 @@ mod tests {
             }
         }
 
+        /// The self-test's lines since the last call.
+        fn results(&mut self) -> Vec<String> {
+            let notes = std::mem::take(&mut self.notes).into_iter();
+            notes
+                .map(|n| n.text)
+                .filter(|text| text.contains("/32"))
+                .collect()
+        }
+
         fn shown(&self) -> usize {
             self.notes.iter().filter(|n| n.show).count()
         }
@@ -610,6 +669,12 @@ mod tests {
     /// Moments to interfere at, up to about when 7700 has been entered.
     fn moments() -> impl Iterator<Item = u64> {
         (0..180).map(|n| n * FRAME)
+    }
+
+    /// Every moment with the frames until an arrow key acts and the frames until a pulse does. A pulse that takes longer
+    /// than the key can't be protected.
+    fn arrows() -> impl Iterator<Item = (u64, u32, usize)> {
+        moments().flat_map(|m| [(0, 1), (1, 1), (2, 1), (2, 2)].map(|(a, d)| (m, a, d)))
     }
 
     /// Every combination of signs, edges and delays, the longest beyond the time a move is held.
@@ -687,17 +752,18 @@ mod tests {
 
     #[test]
     fn a_frame_hitch_loses_nothing() {
-        for (moment, delay) in moments().flat_map(|m| [(m, 1), (m, 2), (m, 3)]) {
+        let cases = moments().flat_map(|m| (1..4).flat_map(move |d| [(m, d, 500), (m, d, 950)]));
+        for (moment, delay, hitch) in cases {
             let mut rig = Rig::new(delay);
             rig.keypad.positive = [false, true];
             rig.keypad.wraps = false;
             rig.keys("7700");
             rig.run(moment);
             rig.late = true;
-            rig.frame(500);
+            rig.frame(hitch);
             rig.late = false;
             rig.run(8000);
-            assert_eq!(rig.keypad.pressed, "7700", "hitch after {moment} ms");
+            assert_eq!(rig.keypad.pressed, "7700", "{hitch} ms after {moment} ms");
             assert_eq!(rig.shown(), 0);
         }
     }
@@ -729,11 +795,11 @@ mod tests {
 
     #[test]
     fn an_arrow_key_drops_the_waiting_digits() {
-        for (moment, delay) in moments().flat_map(|m| [(m, 1), (m, 2)]) {
+        for (moment, frames, delay) in arrows() {
             let mut rig = Rig::new(delay);
             rig.keys("7700");
             rig.run(moment);
-            rig.arrow = Some((2, Axis::Horizontal, true));
+            rig.arrow = Some((frames, Axis::Horizontal, true));
             rig.driver.typed(Typed::Manual, rig.now);
             let sent = rig.sent.len();
             rig.run(4000);
@@ -745,26 +811,35 @@ mod tests {
 
     /// The arrow's move is still on its way when the digit under the old cursor is typed.
     #[test]
-    fn a_digit_right_after_an_arrow_key_is_never_a_wrong_one() {
-        for (moment, digit) in moments().flat_map(|m| [(m, "1"), (m, "4"), (m, "7")]) {
-            let mut rig = Rig::new(1);
-            rig.keys("7700");
-            rig.run(moment);
-            rig.arrow = Some((2, Axis::Horizontal, true));
-            rig.driver.typed(Typed::Manual, rig.now);
-            rig.keys(digit);
-            // One press can be under way already.
-            rig.run(3 * FRAME);
-            let before = rig.keypad.pressed.clone();
-            assert!("7700".starts_with(&before));
-            rig.run(4000);
-            let added = &rig.keypad.pressed[before.len()..];
-            assert!(added.is_empty() || added == digit, "{added} for {digit}");
+    fn a_digit_right_after_an_arrow_key_is_entered() {
+        for (moment, frames, delay) in arrows() {
+            for digit in ["1", "4", "7"] {
+                let mut rig = Rig::new(delay);
+                rig.keys("7700");
+                rig.run(moment);
+                rig.arrow = Some((frames, Axis::Horizontal, true));
+                rig.driver.typed(Typed::Manual, rig.now);
+                rig.keys(digit);
+                // One press can be under way already.
+                rig.run(3 * FRAME);
+                let before = rig.keypad.pressed.clone();
+                assert!("7700".starts_with(&before), "{before} after {moment} ms");
+                rig.run(4000);
+                assert_eq!(rig.keypad.pressed[before.len()..], *digit);
+            }
+        }
+    }
 
-            rig.keypad.pressed.clear();
-            rig.keys(digit);
+    #[test]
+    fn a_digit_right_after_the_players_enter_is_entered() {
+        for wait in 0..20 {
+            let mut rig = Rig::new(1);
+            rig.driver.typed(Typed::Manual, rig.now);
+            rig.keypad.sound_at = Some(rig.now + SOUND_AFTER);
+            rig.run(wait * FRAME);
+            rig.keys("5");
             rig.run(4000);
-            assert_eq!(rig.keypad.pressed, digit);
+            assert_eq!(rig.keypad.pressed, "5", "typed {wait} frames later");
         }
     }
 
@@ -841,10 +916,10 @@ mod tests {
 
         rig.sent.dedup();
         assert_eq!(rig.sent.len(), 32);
-        assert!(rig.sent.iter().all(|p| p.control != QUIT));
-        let results: Vec<_> = rig.notes.iter().filter(|n| !n.show).collect();
+        assert!(rig.sent.iter().all(|p| p.control != QUIT && !p.press));
+        let results = rig.results();
         assert_eq!(results.len(), 32);
-        let ends = |i: usize, end: &str| assert!(results[i].text.ends_with(end), "{i}: {end}");
+        let ends = |i: usize, end: &str| assert!(results[i].ends_with(end), "{i}: {end}");
         ends(0, "+1: 1 -> 2");
         ends(1, "-1: 2 -> 1");
         ends(4, "+1: pressed");
@@ -897,9 +972,95 @@ mod tests {
         rig.run(5000);
         assert_eq!(rig.keypad.pressed, "77");
 
+        assert_eq!(rig.shown(), 1);
+
+        // Another mod may use the same key.
         let mut closed = Rig::unopened(1);
         closed.driver.toggle_test(0);
         closed.run(1000);
-        assert!(closed.sent.is_empty());
+        assert!(closed.sent.is_empty() && closed.notes.is_empty());
+    }
+
+    #[test]
+    fn the_self_test_goes_on_after_a_control_that_closes_the_keypad() {
+        for frames in [1, 10, 30, 36] {
+            let mut rig = Rig::new(1);
+            rig.driver.toggle_test(rig.now);
+            while rig.sent.last().is_none_or(|p| p.control != 0xA5FB_9DC0) {
+                rig.frame(FRAME);
+            }
+            rig.run(frames * FRAME);
+            rig.open = false;
+            rig.run(2000);
+            let results = rig.results();
+            assert_eq!(results.len(), 7);
+            assert!(results[6].contains(" 7/32") && results[6].ends_with("keypad closed"));
+
+            rig.open = true;
+            rig.run(500);
+            rig.driver.toggle_test(rig.now);
+            rig.run(700);
+            assert!(rig.results()[0].contains(" 8/32"));
+        }
+    }
+
+    #[test]
+    fn a_stopped_self_test_goes_on_with_the_interrupted_trial() {
+        let mut rig = Rig::new(1);
+        let stops: [fn(&mut Rig); 3] = [
+            |rig| rig.driver.toggle_test(rig.now),
+            |rig| rig.driver.typed(Typed::Manual, rig.now),
+            // A pause says nothing about the control.
+            |rig| rig.frame(3000),
+        ];
+        rig.driver.toggle_test(rig.now);
+        rig.run(1000);
+        for stop in stops {
+            stop(&mut rig);
+            rig.run(1000);
+            rig.results();
+            rig.driver.toggle_test(rig.now);
+            rig.run(300);
+            assert!(rig.results().is_empty());
+        }
+        rig.run(31 * 700);
+        let results = rig.results();
+        assert!(results[0].contains(" 2/32") && results[30].contains("32/32"));
+
+        rig.run(1000);
+        rig.driver.toggle_test(rig.now);
+        rig.run(700);
+        assert!(rig.results()[0].contains(" 1/32"));
+    }
+
+    #[test]
+    fn a_hitch_does_not_move_a_result_to_the_next_trial() {
+        let mut rig = Rig::new(1);
+        rig.driver.toggle_test(rig.now);
+        while rig.sent.last().is_none_or(|p| p.control != ACTION) {
+            rig.frame(FRAME);
+        }
+        rig.frame(900);
+        rig.run(2000);
+        assert!(rig.results()[4].ends_with("+1: pressed"));
+    }
+
+    #[test]
+    fn a_refusal_is_noted_once_per_action() {
+        let mut rig = Rig::new(1);
+        rig.keypad.deaf = true;
+        rig.keys("2");
+        let mut sent = 0;
+        for _ in 0..100 {
+            rig.frame(FRAME);
+            if rig.sent.len() > sent {
+                sent = rig.sent.len();
+                rig.driver.refused();
+            }
+        }
+        let refusals = rig.notes.iter().filter(|n| n.text.contains("refused"));
+        // The move and its retry.
+        assert_eq!(refusals.count(), 2);
+        assert!(sent > 2);
     }
 }

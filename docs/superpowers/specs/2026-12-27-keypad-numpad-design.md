@@ -10,7 +10,9 @@ Keypads on safes and locked doors in GTA VI only take arrow keys and Enter. The 
 - Backspace presses `#`, which resets the entry. Digits still waiting are dropped first (call).
 - Arrow keys, Enter and the pad keep working. Using one while digits are waiting drops the waiting digits (call).
 - 4-, 5- and 6-digit keypads need no special handling: the game counts the digits.
-- A wrong button is never pressed: every move is confirmed by the game, and any surprise clears the queue.
+- No wrong button is pressed as far as the plugin can tell: every move is confirmed by the game, any surprise clears the
+  queue, and arrows, Enter, d-pad, A and B are kept from the game while a press is sent. The analog stick, and a keypad
+  that takes more than a frame to react to simulated input, leave a gap of a frame or two.
 
 ## Non-goals
 - Reading, showing or filling in the correct code. Writing game memory. Other keypad models. Other game builds.
