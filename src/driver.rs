@@ -39,12 +39,14 @@ const TEST_WAIT: Span = Span(5, 600);
 /// How long the player's own input can still move the cursor.
 const MANUAL_WAIT: Span = Span(5, 400);
 
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Signal {
     Alive,
     Cursor(Button),
     Pressed,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Typed {
     Button(Button),
     Reset,
