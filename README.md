@@ -1,5 +1,7 @@
 # KeypadNumpad
 
+![A wall keypad with keyboard keycaps as its buttons, next to the words Keypad Numpad: type the code on your keyboard](https://raw.githubusercontent.com/ge1sterfahrer/keypad-numpad/main/art/cover.png)
+
 A single-player mod for GTA VI that lets you type the code on the keypads of safes and locked doors. Without it you pick each digit with the arrow keys.
 
 You still have to know the code. The mod doesn't look for it, show it or change the game's memory. It moves the cursor and presses the buttons with simulated input, one step at a time, and waits for the game to confirm each step. That takes about half a second per digit, and you can type ahead.
