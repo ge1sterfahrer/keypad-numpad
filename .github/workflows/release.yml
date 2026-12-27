@@ -1,0 +1,55 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+env:
+  # Pinned, so a new Rust version can't break or change a release.
+  RUSTUP_TOOLCHAIN: 1.99.1
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component clippy,rustfmt --target x86_64-pc-windows-msvc
+
+      - name: Check that the tag is the version in Cargo.toml
+        run: |
+          $version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw "The tag is $env:GITHUB_REF_NAME, but Cargo.toml says $version" }
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Package
+        run: ./package.ps1
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = (Get-Item dist/KeypadNumpad-*.zip).FullName
+          $hash = (Get-FileHash $zip).Hash.ToLower()
+          $notes = "Unzip it and copy ``KeypadNumpad.asi`` into the mods folder next to ``ViceHook.dll``. The README in the zip has the details.`n`nSHA-256 of the zip: ``$hash``"
+          gh release create $env:GITHUB_REF_NAME $zip --repo $env:GITHUB_REPOSITORY --verify-tag --title "KeypadNumpad $env:GITHUB_REF_NAME" --notes $notes
+          if ($LASTEXITCODE -ne 0) { throw "gh failed with exit code $LASTEXITCODE" }

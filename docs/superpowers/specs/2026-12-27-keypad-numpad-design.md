@@ -41,6 +41,9 @@ Script `08D17348`. The pcs are the current script frame's unless said otherwise.
   `0x0A1E5701`, `0x53296B75`.
 
 ## Unproven, and how the mod deals with it
+Settled on 2026-12-27: in the game the keypad took the simulated input, and all 20 logged presses were confirmed,
+repeated digits and digits typed ahead included.
+
 - **Whether the keypad accepts simulated input at all.** `SET_CONTROL_VALUE_NEXT_FRAME` `0x045C4FA1175DA798`
   (pad, control hash, float) works for the ATM in BetterMoneyTransfer. F8 with a keypad open runs a self-test: each control
   except QUIT, with +1 and -1, on pads 0 and 2, and logs what the keypad did. One game session then answers it (call).
