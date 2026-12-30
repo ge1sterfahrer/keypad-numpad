@@ -9,6 +9,7 @@ mod grid;
 mod log;
 mod mem;
 mod plugin;
+mod queue;
 mod vm;
 mod watch;
 

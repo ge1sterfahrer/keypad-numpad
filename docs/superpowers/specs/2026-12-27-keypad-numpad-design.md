@@ -44,6 +44,26 @@ Script `08D17348`. The pcs are the current script frame's unless said otherwise.
   `0xAABDB7DE`, `INPUT_MINIGAME_QUIT` `0xE9094BA0`, and five without names: `0xA5FB9DC0`, `0x390937FC`, `0x914F6EDD`,
   `0x0A1E5701`, `0x53296B75`.
 
+- The keypad has its own queue of presses. At the once-per-frame call, argument 0 of the current script frame is the keypad
+  (type 4433 of `08D17348`); its field +0xD0 is the queue (type 7211 of `B6CB0CEB`) with head +0x10, tail +0x14, size +0x18
+  and version +0x1C. It behaves like .NET's `Queue<T>`: all 22 recorded presses were put in and taken out again long before
+  the sound, and a wrong code cleared it about half a second after the last sound.
+
+## Faster entry (approved in chat on 2026-12-30)
+- A press is confirmed by the queue instead of the sound, and the 250 ms pause after the sound is gone. The mod only reads
+  the queue.
+- While a press waits in the queue the cursor stays where it is and no other press is sent. So the digit is right whether the
+  game remembers the button or looks at the cursor when it takes the press out, and at most one digit can't be taken back.
+- If a move or press during the animation gets no reaction, or the queue doesn't follow the presses, the mod goes back to
+  waiting for each sound until the keypad opens again, and logs it. Without a readable queue it does the same.
+- The game clears its queue after a wrong code, and a press lost that way never makes its sound. A clear leaves the tail at
+  0, so whenever the tail is 0 (about every fourth press) the mod waits for the sound before it sends anything else. If the
+  sound doesn't come, the remaining digits are dropped and the player sees a message.
+- Not known until tried in the game: whether the keypad takes input during the animation, which lasts about 300 ms. No two
+  recorded presses overlapped.
+- Accepted: the player's own arrow keys can shift the one digit waiting in the game, if the game looks at the cursor late.
+  Blocking the arrows for that long would be worse.
+
 ## Unproven, and how the mod deals with it
 Settled on 2026-12-27: in the game the keypad took the simulated input, and all 20 logged presses were confirmed,
 repeated digits and digits typed ahead included.

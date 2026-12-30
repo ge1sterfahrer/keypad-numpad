@@ -6,7 +6,8 @@ use std::sync::{Mutex, OnceLock};
 use crate::driver::Signal;
 use crate::grid::Button;
 use crate::lock;
-use crate::mem::Image;
+use crate::mem::{Image, read};
+use crate::queue::PressQueue;
 use crate::vm::{self, Stack};
 
 const KEYPAD_SCRIPT: u32 = 0x08D1_7348;
@@ -23,6 +24,13 @@ const MOVE: u32 = 0xD6C98;
 
 const HIGHLIGHTED: u32 = 1f32.to_bits();
 const PRESS_SOUND: u32 = 0x4502_1B6F;
+
+/// The types of the keypad and its queue of presses, by program and number, and where the one points to the other.
+const KEYPAD: (u32, u32) = (KEYPAD_SCRIPT, 4433);
+const QUEUE: (u32, u32) = (0xB6CB_0CEB, 7211);
+const QUEUE_FIELD: usize = 0xD0;
+/// More presses than this can't be waiting.
+const MAX_WAITING: u32 = 64;
 
 static IMAGE: OnceLock<Image> = OnceLock::new();
 static SIGNALS: Mutex<Vec<Signal>> = Mutex::new(Vec::new());
@@ -57,23 +65,42 @@ fn observe(id: u64, args: &[u64]) -> Option<()> {
     candidate(id, args)?;
     let stack = vm::current(image)?;
     let signal = classify(id, args, &stack, &mut lock(&ZERO))?;
-    let mut signals = lock(&SIGNALS);
-    // One sign of life says as much as many, so the list stays short while the fiber doesn't run.
-    if signal != Signal::Alive || signals.last() != Some(&Signal::Alive) {
-        signals.push(signal);
-    }
+    push(&mut lock(&SIGNALS), signal);
     Some(())
+}
+
+/// The last sign of life says as much as many, so the list stays short while the fiber doesn't run.
+pub fn push(signals: &mut Vec<Signal>, signal: Signal) {
+    match (signals.last_mut(), signal) {
+        (Some(last @ Signal::Alive(_)), Signal::Alive(_)) => *last = signal,
+        _ => signals.push(signal),
+    }
+}
+
+/// The queue of the keypad that is the first of these arguments. Read anew each time, as the garbage collector moves
+/// objects.
+fn press_queue(args: usize) -> Option<PressQueue> {
+    let object = |at, (program, number)| vm::object(read(at)?, program, number);
+    let keypad = object(args, KEYPAD)?;
+    let queue = object(keypad + QUEUE_FIELD, QUEUE)?;
+    let [head, tail, size, version] = read(queue + 0x10)?;
+    (size <= MAX_WAITING).then_some(PressQueue {
+        head,
+        tail,
+        size,
+        version,
+    })
 }
 
 pub fn classify(id: u64, args: &[u64], stack: &Stack, zero: &mut Option<u32>) -> Option<Signal> {
     let from = |depth: usize, places: &[u32]| {
         let frame = stack.frames().get(depth)?;
-        (frame.program == KEYPAD_SCRIPT && places.contains(&frame.pc)).then_some(frame.pc)
+        (frame.program == KEYPAD_SCRIPT && places.contains(&frame.pc)).then_some(frame)
     };
     match candidate(id, args)? {
-        Call::Alive => from(0, &[0x631B13]).map(|_| Signal::Alive),
+        Call::Alive => from(0, &[0x631B13]).map(|frame| Signal::Alive(press_queue(frame.args))),
         Call::Highlight(joint) => {
-            if from(0, &[OPENING, MOVE])? == OPENING {
+            if from(0, &[OPENING, MOVE])?.pc == OPENING {
                 // "0" is the joint before "1".
                 *zero = Some(joint.checked_sub(1)?);
             }
@@ -106,6 +133,7 @@ fn candidate(id: u64, args: &[u64]) -> Option<Call> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vm::tests::FakeType;
 
     const HIGH: u64 = 0x2_0000_0000;
     const RATIO: u64 = HIGH | 0x3F80_0000;
@@ -132,7 +160,7 @@ mod tests {
         let one = Signal::Cursor(Button::digit(1).unwrap());
         assert_eq!(
             at(ALIVE, &[], &[(KEYPAD_SCRIPT, 0x631B13)]),
-            Some(Signal::Alive)
+            Some(Signal::Alive(None))
         );
         for place in [OPENED, MOVED] {
             assert_eq!(
@@ -148,6 +176,62 @@ mod tests {
             ),
             Some(Signal::Pressed)
         );
+    }
+
+    #[test]
+    fn a_sign_of_life_brings_the_queue_of_presses() {
+        let types = [KEYPAD, QUEUE].map(|(program, number)| FakeType::new(program, number));
+        let pair = |a: u32, b: u32| (b as usize) << 32 | a as usize;
+        let queue = [types[1].header(), 0, pair(3, 1), pair(2, 77)];
+        let mut keypad = [0; 0xD8 / 8];
+        keypad[0] = types[0].header();
+        keypad[0xD0 / 8] = queue.as_ptr() as usize;
+
+        let read = |keypad: &[usize], queue: &[usize]| {
+            let mut keypad = keypad.to_vec();
+            if keypad[0xD0 / 8] != 0 {
+                keypad[0xD0 / 8] = queue.as_ptr() as usize;
+            }
+            let args = [keypad.as_ptr() as usize];
+            let stack = Stack::of(&[(KEYPAD_SCRIPT, 0x631B13)]);
+            let stack = stack.with_args(args.as_ptr() as usize);
+            match classify(ALIVE, &[], &stack, &mut None)? {
+                Signal::Alive(queue) => queue,
+                other => panic!("{other:?}"),
+            }
+        };
+        let expected = PressQueue {
+            head: 3,
+            tail: 1,
+            size: 2,
+            version: 77,
+        };
+        assert_eq!(read(&keypad, &queue), Some(expected));
+
+        let broken = |change: fn(&mut [usize], &mut [usize])| {
+            let (mut keypad, mut queue) = (keypad, queue);
+            change(&mut keypad, &mut queue);
+            read(&keypad, &queue)
+        };
+        assert_eq!(broken(|k, q| k[0] = q[0]), None, "not a keypad");
+        assert_eq!(broken(|k, q| q[0] = k[0]), None, "not a queue");
+        assert_eq!(broken(|k, _| k[0xD0 / 8] = 0), None, "no queue");
+        assert_eq!(broken(|_, q| q[3] = 65), None, "absurd size");
+    }
+
+    #[test]
+    fn keeps_the_latest_of_consecutive_signs_of_life() {
+        let alive = |version| {
+            Signal::Alive(Some(PressQueue {
+                version,
+                ..PressQueue::default()
+            }))
+        };
+        let mut signals = Vec::new();
+        for signal in [alive(1), alive(2), Signal::Pressed, alive(3), alive(4)] {
+            push(&mut signals, signal);
+        }
+        assert_eq!(signals, [alive(2), Signal::Pressed, alive(4)]);
     }
 
     #[test]

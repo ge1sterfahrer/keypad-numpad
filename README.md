@@ -4,7 +4,7 @@
 
 A single-player mod for GTA VI that lets you type the code on the keypads of safes and locked doors. Without it you pick each digit with the arrow keys.
 
-You still have to know the code. The mod doesn't look for it, show it or change the game's memory. It moves the cursor and presses the buttons with simulated input, one step at a time, and waits for the game to confirm each step. That takes about half a second per digit, and you can type ahead.
+You still have to know the code. The mod doesn't look for it, show it or change the game's memory. It moves the cursor and presses the buttons with simulated input, one step at a time, and waits for the game to confirm each step. That takes up to about half a second per digit, and you can type ahead.
 
 ## What you need
 
@@ -80,6 +80,7 @@ Each trial gives a line in `KeypadNumpad.log`. The number in front is millisecon
 
 - `pressed 412 ms after typing`: a digit arrived. The log doesn't say which, as that would give away the code.
 - `dropped the waiting digits: ...` and `stopped: ...`: why the mod gave up on what was typed.
+- `... going on slowly`: from here until the keypad opens again, each digit waits for the sound of the one before. Either the keypad took no input while a button was still moving, or the mod couldn't follow the game's own list of presses. The digits are still entered.
 - `the game refused the simulated input`: the game's function for it reported a failure. Noted once per move, press or trial.
 - `the keypad doesn't react` and `the keypad didn't confirm a press`: also shown in the game.
 
@@ -87,6 +88,7 @@ Each trial gives a line in `KeypadNumpad.log`. The number in front is millisecon
 
 - After a reload with a keypad open, digits do nothing until you close it and open it again.
 - Don't move the cursor while digits are being entered. The arrow keys, Enter, the d-pad, A and B are kept from the game while the mod sends a press, but the analog stick isn't. If it moves the cursor in that moment, the button next to the right one can be pressed. The same can happen with any of them if the keypad takes more than one frame to react to simulated input.
+- If you use the arrow keys, the d-pad or the stick while the game is still busy with an earlier digit, the one digit already waiting in the game may land on the button you moved to. Whether the game does this isn't known.
 - Only keypads of the script `08D17348` with the usual layout (`123`, `456`, `789`, `*0#`) that open with the cursor on `1` work.
 
 ## Build

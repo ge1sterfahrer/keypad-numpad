@@ -22,6 +22,8 @@ pub struct Frame {
     pub program: u32,
     /// Relative to the program's code; 0 when it isn't inside.
     pub pc: u32,
+    /// Where the arguments of the script's function are.
+    pub args: usize,
     /// Everything about the frame looks as expected.
     clean: bool,
 }
@@ -49,6 +51,25 @@ impl Stack {
         }
         stack
     }
+
+    #[cfg(test)]
+    pub fn with_args(mut self, args: usize) -> Self {
+        self.frames[0].args = args;
+        self
+    }
+}
+
+/// Gives back the address of an object if it is of the type with this number in this program.
+///
+/// An object's first cell is its type's record, with garbage collector bits in the high byte. The record has to be
+/// where its own program says; anything else isn't an object.
+pub fn object(address: usize, program: u32, number: u32) -> Option<usize> {
+    let at = read::<usize>(address)? & 0x00FF_FFFF_FFFF_FFFF;
+    let record = read::<[usize; 11]>(at)?;
+    let owner = read::<[usize; 7]>(record[10])?;
+    let in_place = owner[6].wrapping_add(0x88 * number as usize) == at;
+    let fits = (record[3] >> 32) as u32 == number && owner[2] as u32 == program && in_place;
+    fits.then_some(address)
 }
 
 /// The script stack of the calling thread. Only meaningful inside a native called by a script.
@@ -129,13 +150,54 @@ fn decode(cells: [usize; FRAME_CELLS], values: (usize, usize)) -> Frame {
     Frame {
         program: hash,
         pc: offset.unwrap_or(0) as u32,
+        args,
         clean: hash != 0 && offset.is_some() && args_fit && field != 0,
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    /// The type of a script's objects: its record, and the program that has it.
+    pub struct FakeType {
+        record: Vec<usize>,
+        program: Vec<usize>,
+    }
+
+    impl FakeType {
+        pub fn new(program: u32, number: u32) -> Self {
+            let mut fake = Self {
+                record: vec![0; 11],
+                program: vec![0; 7],
+            };
+            fake.record[3] = (number as usize) << 32 | 7;
+            fake.record[10] = fake.program.as_ptr() as usize;
+            fake.program[2] = program as usize;
+            let types = (fake.record.as_ptr() as usize).wrapping_sub(0x88 * number as usize);
+            fake.program[6] = types;
+            fake
+        }
+
+        /// The first cell of its objects.
+        pub fn header(&self) -> usize {
+            0x81 << 56 | self.record.as_ptr() as usize
+        }
+    }
+
+    #[test]
+    fn knows_an_object_by_its_type() {
+        let mut ty = FakeType::new(0x08D1_7348, 4433);
+        let cells = [ty.header(), 0];
+        let at = cells.as_ptr() as usize;
+        assert_eq!(object(at, 0x08D1_7348, 4433), Some(at));
+        assert_eq!(object(at, 0x08D1_7348, 4434), None, "other type");
+        assert_eq!(object(at, 0x08D1_7349, 4433), None, "other program");
+        assert_eq!(object(at + 8, 0x08D1_7348, 4433), None, "no header");
+        assert_eq!(object(0, 0x08D1_7348, 4433), None, "null");
+        ty.program[6] += 0x88;
+        assert_eq!(object(at, 0x08D1_7348, 4433), None, "not in its place");
+    }
 
     const CODE: usize = 0x5000_0000;
 
@@ -190,6 +252,7 @@ mod tests {
         let stack = Fake::new(3).walk().unwrap();
         assert_eq!(pcs(&stack), [0x300, 0x200]);
         assert_eq!(stack.frames()[0].program, 0x17CA_1D94);
+        assert_eq!(stack.frames()[0].args - stack.frames()[1].args, 8);
         assert_eq!(pcs(&Fake::new(1).walk().unwrap()), [0x100]);
     }
 
