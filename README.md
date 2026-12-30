@@ -82,7 +82,7 @@ Each trial gives a line in `KeypadNumpad.log`. The number in front is millisecon
 - `dropped the waiting digits: ...` and `stopped: ...`: why the mod gave up on what was typed.
 - `... going on slowly`: from here until the keypad opens again, each digit waits for the sound of the one before. Either the keypad took no input while a button was still moving, or the mod couldn't follow the game's own list of presses. The digits are still entered.
 - `the game refused the simulated input`: the game's function for it reported a failure. Noted once per move, press or trial.
-- `the keypad doesn't react` and `the keypad didn't confirm a press`: also shown in the game.
+- `the keypad doesn't react` and `the keypad didn't confirm a press`: also shown in the game. The second one can also come up if you type more digits than the code has.
 
 ## Limits
 

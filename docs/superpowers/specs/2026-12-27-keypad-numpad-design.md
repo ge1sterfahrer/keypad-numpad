@@ -59,8 +59,9 @@ Script `08D17348`. The pcs are the current script frame's unless said otherwise.
 - The game clears its queue after a wrong code, and a press lost that way never makes its sound. A clear leaves the tail at
   0, so whenever the tail is 0 (about every fourth press) the mod waits for the sound before it sends anything else. If the
   sound doesn't come, the remaining digits are dropped and the player sees a message.
-- Not known until tried in the game: whether the keypad takes input during the animation, which lasts about 300 ms. No two
-  recorded presses overlapped.
+- Tried in the game on 2026-12-30: the keypad takes presses during the animation. Four came about 100 ms apart, and a
+  4-digit code typed fast was accepted while the animation still caught up. Typing more digits than the code has led to a
+  press without a sound and to one that got no reaction, and the mod said so and went on slowly.
 - Accepted: the player's own arrow keys can shift the one digit waiting in the game, if the game looks at the cursor late.
   Blocking the arrows for that long would be worse.
 
